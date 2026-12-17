@@ -545,5 +545,41 @@ window.CURATED = (function () {
     [["적색2호", "적색102호"], "영유아용 제품 및 만 13세 이하 어린이 사용 표시 제품에는 사용금지 색소"],
   ];
 
-  return { CATEGORIES, ROLES: R, ALLERGENS_KR, PREGNANCY, CHILD };
+
+  // 함께 쓸 때 주의할 조합 (참고용 직접 정리). 공식 DB는 없음.
+  // evidence: "근거 있음"(연구·의약품 허가사항 등) / "일반적 권고"(피부과·화장품 업계에서 흔히 하는 권고) / "의견 갈림"
+  const GROUPS = {
+    retinoid: ["레티놀", "레티날", "레티닐팔미테이트", "레티닐아세테이트", "하이드록시피나콜론레티노에이트", "레티닐레티노에이트", "폴리에톡실레이티드레틴아마이드", "트레티노인"],
+    ahabha: ["글라이콜릭애씨드", "락틱애씨드", "만델릭애씨드", "말릭애씨드", "타타릭애씨드", "살리실릭애씨드"],
+    pha: ["글루코노락톤", "락토바이오닉애씨드"],
+    vitc: ["아스코빅애씨드"],
+    bpo: ["벤조일퍼옥사이드"],
+    copper: ["카퍼트라이펩타이드-1", "구리트라이펩타이드-1"],
+    niacinamide: ["나이아신아마이드"],
+  };
+  const GROUP_LABEL = { retinoid: "레티노이드", ahabha: "AHA·BHA", pha: "PHA", vitc: "순수 비타민C", bpo: "벤조일퍼옥사이드", copper: "구리 펩타이드", niacinamide: "나이아신아마이드" };
+  const COMBOS = [
+    { a: "retinoid", b: "ahabha", level: "주의", evidence: "일반적 권고",
+      text: "둘 다 피부 자극·건조를 일으킬 수 있어 함께 쓰면 자극이 커질 수 있어요. 아침·저녁 또는 날짜를 나눠 쓰는 방법이 흔히 권장돼요." },
+    { a: "retinoid", b: "bpo", level: "주의", evidence: "근거 있음",
+      text: "벤조일퍼옥사이드가 레티노이드(특히 트레티노인)를 분해한다는 연구가 있고, 둘 다 자극적이에요. 시간을 나눠 쓰는 것이 권장돼요." },
+    { a: "retinoid", b: "retinoid", level: "주의", evidence: "일반적 권고",
+      text: "레티노이드가 여러 제품에 겹쳐 있어요. 양이 늘수록 붉어짐·각질 같은 자극이 생기기 쉬워요." },
+    { a: "ahabha", b: "ahabha", level: "주의", evidence: "일반적 권고",
+      text: "각질 제거 산 성분이 여러 제품에 겹쳐 있어요. 과하면 피부장벽이 약해질 수 있어요." },
+    { a: "vitc", b: "ahabha", level: "참고", evidence: "의견 갈림",
+      text: "순수 비타민C도 산성이라, 산 성분과 겹치면 민감한 피부는 따가울 수 있어요." },
+    { a: "vitc", b: "bpo", level: "참고", evidence: "일반적 권고",
+      text: "벤조일퍼옥사이드가 비타민C를 산화시켜 효과를 떨어뜨릴 수 있다고 해요." },
+    { a: "copper", b: "vitc", level: "참고", evidence: "의견 갈림",
+      text: "구리 펩타이드와 순수 비타민C는 서로 안정성을 떨어뜨릴 수 있다는 의견이 있어요." },
+    { a: "copper", b: "ahabha", level: "참고", evidence: "의견 갈림",
+      text: "낮은 pH의 산 성분이 구리 펩타이드의 안정성을 떨어뜨릴 수 있다는 의견이 있어요." },
+    { a: "retinoid", b: "pha", level: "참고", evidence: "일반적 권고",
+      text: "PHA는 순한 편이지만 레티노이드와 함께 쓰면 민감한 피부는 자극을 느낄 수 있어요." },
+    { a: "niacinamide", b: "vitc", level: "괜찮음", evidence: "근거 있음",
+      text: "예전에는 함께 쓰지 말라는 말이 있었지만, 일반 화장품 조건에서는 문제가 거의 없다는 것이 지금의 일반적인 견해예요." },
+  ];
+
+  return { CATEGORIES, ROLES: R, ALLERGENS_KR, PREGNANCY, CHILD, GROUPS, GROUP_LABEL, COMBOS };
 })();

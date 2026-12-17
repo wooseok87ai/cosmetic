@@ -322,6 +322,83 @@
     $("#cmpResult").innerHTML = summary + table;
   }
 
+
+  // ---------- 궁합 보기 ----------
+  function pickList(el, cls) {
+    const ps = loadProducts();
+    el.innerHTML = ps.length ? ps.map((p, i) => `<li><label><input type="checkbox" class="${cls}" value="${i}"> <b>${esc(p.name)}</b></label></li>`).join("")
+      : `<li class="muted">저장된 제품이 없습니다. 분석 화면에서 제품 이름을 적고 저장해 보세요.</li>`;
+  }
+  const GROUP_OF = new Map();
+  for (const [g, names] of Object.entries(C.GROUPS)) for (const n of names) {
+    const e = findEntry(n); GROUP_OF.set(e ? "id:" + e.id : "n:" + norm(n), g);
+  }
+  function routine() {
+    const ps = loadProducts();
+    const picked = [...document.querySelectorAll(".rtn:checked")].map(c => ps[+c.value]);
+    const out = $("#rtnResult");
+    if (picked.length < 2) { out.innerHTML = `<p class="muted">함께 쓰는 제품을 2개 이상 골라 주세요.</p>`; return; }
+    const res = picked.map(p => ({ p, a: analyze(p.text) }));
+    // 그룹별로 어느 제품의 몇 번째에 있는지
+    const hits = {}; // g -> [{prod, row}]
+    res.forEach(({ p, a }) => a.rows.forEach(r => {
+      const g = GROUP_OF.get(r.key); if (!g) return;
+      (hits[g] = hits[g] || []).push({ p, r, total: a.total });
+    }));
+    const where = arr => arr.map(h => `${esc(h.p.name)}의 <b>${esc(h.r.e ? h.r.e.ko : h.r.raw)}</b> <small class="muted">(${h.r.pos}/${h.total}번째)</small>`).join(", ");
+    const found = [];
+    for (const c of C.COMBOS) {
+      const A = hits[c.a] || [], B = hits[c.b] || [];
+      if (c.a === c.b) {
+        const prods = new Set(A.map(h => h.p.name));
+        if (prods.size >= 2) found.push({ c, detail: where(A) });
+      } else if (A.length && B.length) {
+        // 같은 제품 안에 둘 다 있는 경우는 제조사가 맞춰 만든 것이므로 다른 제품끼리일 때만
+        const cross = A.some(x => B.some(y => y.p.name !== x.p.name));
+        if (cross) found.push({ c, detail: where(A) + " ↔ " + where(B) });
+      }
+    }
+    const order = { "주의": 0, "참고": 1, "괜찮음": 2 };
+    found.sort((x, y) => order[x.c.level] - order[y.c.level]);
+    const comboHtml = found.length ? found.map(({ c, detail }) => `
+      <div class="combo lv-${esc(c.level)}">
+        <div><span class="badge lvl">${esc(c.level)}</span> <b>${esc(C.GROUP_LABEL[c.a])}${c.a === c.b ? " 겹침" : " + " + esc(C.GROUP_LABEL[c.b])}</b> <small class="ev">근거: ${esc(c.evidence)}</small></div>
+        <div>${esc(c.text)}</div>
+        <div class="muted small">${detail}</div>
+      </div>`).join("") : `<p>정리해 둔 주의 조합은 없어요.</p>`;
+
+    // 여러 제품에 겹치는 성분 (정제수처럼 흔한 베이스는 제외)
+    const BASE = new Set(["solvent", "humectant", "thickener", "ph", "emulsifier"]);
+    const map = new Map();
+    res.forEach(({ p, a }) => a.rows.forEach(r => {
+      if (!map.has(r.key)) map.set(r.key, { r, prods: new Map() });
+      const x = map.get(r.key); if (!x.prods.has(p.name)) x.prods.set(p.name, r.pos);
+    }));
+    const dup = [...map.values()].filter(x => x.prods.size >= 2);
+    const notable = dup.filter(x => !BASE.has(x.r.roles[0]) || Object.values(x.r.flags).some(Boolean));
+    const dupHtml = notable.length ? `<table class="cmp-tbl"><tr><th>성분</th><th>역할</th><th>들어 있는 제품 (순서)</th><th>표시</th></tr>${notable.map(x => `
+      <tr><td>${esc(x.r.e ? x.r.e.ko : x.r.raw)}</td><td>${esc(CAT[x.r.roles[0]].label)}</td>
+      <td>${[...x.prods].map(([n, pos]) => `${esc(n)} <small class="muted">${pos}</small>`).join("<br>")}</td><td>${flagBadges(x.r)}</td></tr>`).join("")}</table>`
+      : `<p class="muted">눈여겨볼 만큼 겹치는 성분은 없어요.</p>`;
+
+    // 루틴 전체 합계
+    const uniq = k => new Set(res.flatMap(({ a }) => a.rows.filter(r => r.flags[k]).map(r => r.key)));
+    const allergens = [...uniq("allergen")].map(k => map.get(k).r);
+    const preg = [...uniq("pregnancy")].map(k => map.get(k).r);
+    const fragProds = res.filter(({ a }) => a.rows.some(r => r.roles.includes("fragrance"))).map(({ p }) => p.name);
+    const sumHtml = `<ul class="sum">
+      <li>알레르기 유발 향료 <b>${allergens.length}</b>종${allergens.length ? `: ${allergens.map(r => esc(r.e.ko)).join(", ")}` : ""}</li>
+      <li>향료가 들어 있는 제품 <b>${fragProds.length}</b>개${fragProds.length ? `: ${fragProds.map(esc).join(", ")}` : ""}</li>
+      <li>임산부 참고 성분 <b>${preg.length}</b>종${preg.length ? `: ${preg.map(r => esc(r.e.ko)).join(", ")}` : ""}</li>
+      <li>여러 제품에 겹치는 성분 <b>${dup.length}</b>개 (그중 베이스 성분을 뺀 ${notable.length}개를 아래에 보여줘요)</li>
+    </ul>`;
+
+    out.innerHTML = `<h3>주의할 조합</h3>${comboHtml}
+      <p class="hint">함께 쓸 때의 주의 조합은 공식 기준이 없어 직접 정리한 참고 정보예요. 성분이 목록 뒤쪽에 있으면 양이 적어 영향도 작을 수 있어요. 같은 제품 안에 함께 들어 있는 조합은 제조사가 맞춰 만든 것으로 보고 표시하지 않아요.</p>
+      <h3>루틴 전체</h3>${sumHtml}
+      <h3>겹치는 성분</h3>${dupHtml}`;
+  }
+
   // ---------- 동작 연결 ----------
   function run() {
     const t = $("#ingr").value.trim();
@@ -332,6 +409,7 @@
     document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
     document.querySelectorAll(".pane").forEach(p => (p.hidden = p.id !== "pane-" + name));
     if (name === "compare") renderSaved();
+    if (name === "routine") pickList($("#rtnList"), "rtn");
   }
   document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
   $("#btnAnalyze").addEventListener("click", run);
@@ -348,6 +426,7 @@
     saveProducts(ps); $("#saveMsg").textContent = `"${name}" 저장됨`; setTimeout(() => ($("#saveMsg").textContent = ""), 2000);
   });
   $("#btnCompare").addEventListener("click", compare);
+  $("#btnRoutine").addEventListener("click", routine);
 
   $("#dbinfo").textContent = MFDS
     ? `식약처 데이터 사용 중: 원료 ${mfdsCount.info.toLocaleString()}건, 사용제한 원료 ${mfdsCount.restrict.toLocaleString()}종 (받은 날 ${MFDS.fetchedAt || "?"})`

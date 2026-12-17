@@ -12,6 +12,7 @@
   <nav>
     <button class="tab on" data-tab="analyze">분석</button>
     <button class="tab" data-tab="compare">제품 비교</button>
+    <button class="tab" data-tab="routine">함께 쓰기</button>
   </nav>
 </header>
 
@@ -33,6 +34,12 @@
     <ul id="saved"></ul>
     <button id="btnCompare" class="primary">비교하기</button>
     <div id="cmpResult"></div>
+  </section>
+  <section id="pane-routine" class="pane" hidden>
+    <p class="muted">같이 쓰는 제품들을 고르면 겹치는 성분과 함께 쓸 때 주의할 조합을 알려줘요.</p>
+    <ul id="rtnList" class="picklist"></ul>
+    <button id="btnRoutine" class="primary">궁합 보기</button>
+    <div id="rtnResult"></div>
   </section>
 </main>
 

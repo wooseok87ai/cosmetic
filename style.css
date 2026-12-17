@@ -59,3 +59,13 @@ footer { max-width: 860px; margin: 24px auto; padding: 0 16px 24px; font-size: 1
 .b-restrict.strong { background: #862e9c; }
 .rs { margin: 6px 0; }
 .rs pre { white-space: pre-wrap; font: inherit; font-size: 12px; margin: 2px 0 0; background: #fff; padding: 6px; border-radius: 4px; }
+.picklist { list-style: none; padding: 0; }
+.picklist li { background: #fff; border: 1px solid #e9ecef; border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; }
+.picklist input { width: auto; margin: 0 6px 0 0; }
+.combo { background: #fff; border: 1px solid #e9ecef; border-left: 4px solid #adb5bd; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; font-size: 14px; display: grid; gap: 4px; }
+.combo.lv-주의 { border-left-color: #e8590c; } .combo.lv-주의 .lvl { background: #e8590c; }
+.combo.lv-참고 { border-left-color: #fab005; } .combo.lv-참고 .lvl { background: #f59f00; }
+.combo.lv-괜찮음 { border-left-color: #40c057; } .combo.lv-괜찮음 .lvl { background: #37b24d; }
+.ev { color: #868e96; }
+.small { font-size: 12px; }
+.sum { padding-left: 18px; font-size: 14px; }
