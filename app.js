@@ -109,21 +109,32 @@
       .replace(/\r/g, "");
   }
 
+  // 목록에 없는 성분은 이름 규칙으로 역할을 추정 (화면에 "(추정)" 표시)
+  const GUESS = [
+    [/발효|ferment|용해물|lysate/, ["extract", "condition"]],
+    [/추출물|extract|즙$|juice|여과물|filtrate|(잎|꽃|열매|뿌리|줄기|껍질|씨|과육)(수|가루|분말)$|water$/, ["extract"]],
+    [/향료|fragrance|parfum|아로마/, ["fragrance"]],
+    [/^ci\s?\d|적색|황색|청색|녹색|흑색|자색|색소|산화철|티타늄|마이카/, ["color"]],
+    [/파라벤|paraben|소르베이트|벤조에이트$/, ["preserv"]],
+    [/펩타이드|peptide/, ["active"]],
+    [/세라마이드|ceramide|스핑|콜레스테롤/, ["condition"]],
+    [/(트라이|다이)?모늄클로라이드|쿼터늄|quaternium|trimonium/, ["condition"]],
+    [/하이드롤라이즈드|hydrolyzed|콜라겐|케라틴|엘라스틴|단백질|protein/, ["condition", "humectant"]],
+    [/스테아로일|stearoyl/, ["emulsifier"]],
+    [/실세스퀴옥세인|실리카|탤크|카올린|전분|starch|나이트라이드|칼슘카보네이트|마그네슘카보네이트/, ["powder"]],
+    [/크로스폴리머|코폴리머|폴리머|검$|gum|셀룰로오스|cellulose|알지네이트|카라기난|헥토라이트|실리케이트/, ["thickener"]],
+    [/메티콘|메티콘올|실록세인|siloxane|methicone/, ["emollient"]],
+    [/오일$|oil$|버터|butter|왁스|wax|스쿠알|에터$|ether$|카보네이트$|carbonate$|알케인$|alkane$|데케인$|트라이글리세라이드|노에이트$|팔미테이트$|미리스테이트$|세바케이트$|석시네이트$|아디페이트$|벤조에이트$|라놀린/, ["emollient"]],
+    [/글루코사이드|glucoside|설페이트|sulfate|설포네이트|베타인$|타우레이트|아이세티오네이트|글루타메이트|사코시네이트|글라이시네이트|알라니네이트|암포아세테이트/, ["surfactant"]],
+    [/피이지|peg-|폴리솔베이트|세테아레스|스테아레스|폴리글리세릴|올리베이트|레시틴|포스페이트$/, ["emulsifier"]],
+    [/사카라이드|saccharide|올리고당|글라이콜|글리콜|glycol|다이올|diol|글리세린|아미노산/, ["humectant"]],
+    [/알코올$/, ["thickener", "emulsifier"]],
+    [/토코|카테킨|폴리페놀|플라보노이드|퀘르세틴/, ["antiox"]],
+    [/이디티에이|edta|파이테이트|phytate/, ["ph"]],
+  ];
   function guessRoles(name) {
-    const n = name.toLowerCase();
-    if (/추출물|extract|즙|juice|발효|ferment|여과물|filtrate|(잎|꽃|열매|뿌리|줄기|껍질|씨)수$|water$/.test(n)) return ["extract"];
-    if (/향료|fragrance|parfum|아로마/.test(n)) return ["fragrance"];
-    if (/오일|oil|버터|butter|왁스|wax/.test(n)) return ["emollient"];
-    if (/^ci\s?\d|적색|황색|청색|녹색|흑색|자색|색소/.test(n)) return ["color"];
-    if (/파라벤|paraben/.test(n)) return ["preserv"];
-    if (/펩타이드|peptide/.test(n)) return ["active"];
-    if (/메티콘|실록세인|siloxane|methicone/.test(n)) return ["emollient"];
-    if (/글루코사이드|glucoside|설페이트|sulfate|베타인$|타우레이트|아이세티오네이트|글루타메이트/.test(n)) return ["surfactant"];
-    if (/피이지|peg-|폴리솔베이트|세테아레스|스테아레스/.test(n)) return ["emulsifier"];
-    if (/검$|gum|셀룰로오스|크로스폴리머|코폴리머/.test(n)) return ["thickener"];
-    if (/글라이콜|글리콜|glycol|다이올|diol/.test(n)) return ["humectant"];
-    if (/세라마이드|ceramide/.test(n)) return ["condition"];
-    if (/애씨드$|acid$/.test(n)) return ["ph"];
+    const n = name.toLowerCase().replace(/\s/g, "");
+    for (const [re, roles] of GUESS) if (re.test(n)) return roles;
     return null;
   }
 
