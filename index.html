@@ -23,9 +23,13 @@
     <div class="btns">
       <button id="btnAnalyze" class="primary">분석하기</button>
       <button id="btnSave">저장</button>
+      <button id="btnPhoto">📷 사진으로 입력</button>
+      <input id="photo" type="file" accept="image/*" hidden>
       <button id="btnSample" class="link">예시 넣기</button>
       <span id="saveMsg" class="muted"></span>
     </div>
+    <div id="ocrStatus" class="hint"></div>
+    <div id="ocrFixes" class="hint"></div>
     <div id="result"></div>
   </section>
 
@@ -51,5 +55,6 @@
 <script src="data/curated.js"></script>
 <script src="data/mfds.js" onerror="void 0"></script>
 <script src="app.js"></script>
+<script src="ocr.js"></script>
 </body>
 </html>

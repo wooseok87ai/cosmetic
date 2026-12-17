@@ -176,6 +176,88 @@
     };
   }
 
+
+  // ---------- 비슷한 이름 찾기 (사진 인식 오타·입력 오타 보정) ----------
+  function lev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let rowMin = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (cur[j] < rowMin) rowMin = cur[j];
+      }
+      if (rowMin > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  let BUCKETS = null;
+  function buckets() {
+    if (BUCKETS) return BUCKETS;
+    BUCKETS = new Map();
+    for (const k of INDEX.keys()) {
+      if (!/[가-힣]/.test(k) || k.length < 2) continue; // 한글 이름만
+      if (!BUCKETS.has(k.length)) BUCKETS.set(k.length, []);
+      BUCKETS.get(k.length).push(k);
+    }
+    return BUCKETS;
+  }
+  // 가장 가까운 성분. 이름 길이의 약 20%까지(최대 3글자) 다른 것만
+  function nearest(name) {
+    const q = norm(name);
+    if (q.length < 3 || INDEX.has(q)) return null;
+    const max = q.length <= 12 ? Math.max(1, Math.round(q.length / 4)) : Math.min(6, Math.round(q.length / 5));
+    let bestD = max + 1, cands = [];
+    for (let L = q.length - max; L <= q.length + max; L++) {
+      for (const k of buckets().get(L) || []) {
+        const d = lev(q, k, bestD);
+        if (d < bestD) { bestD = d; cands = [k]; }
+        else if (d === bestD && d <= max) cands.push(k);
+      }
+    }
+    let ents = [...new Set(cands.map(k => INDEX.get(k)))];
+    // 여러 개면 자주 쓰는 성분(역할을 정리해 둔 것)을 우선
+    if (ents.length > 1) ents = ents.filter(e => e.roles.length);
+    if (ents.length !== 1) return null;
+    const best = cands.find(k => INDEX.get(k) === ents[0]);
+    return { e: INDEX.get(best), dist: bestD };
+  }
+  // 사진에서 읽은 글자 정리: 줄바꿈으로 끊긴 이름 잇기, 전성분 앞부분 버리기, 오타 보정
+  function cleanOcr(raw) {
+    let t = raw.replace(/\r/g, "");
+    const m = t.match(/[전천젼]\s*성\s*분|ingredients?/i);
+    if (m) t = t.slice(m.index + m[0].length);
+    t = t.replace(/^[\s\]】):：]+/, "");
+    t = t.replace(/\s*\n\s*/g, "")           // 줄바꿈은 이름 중간일 때가 많아 그냥 이음
+         .replace(/[，、]/g, ",")
+         .replace(/(\d)\s*[.]\s*(\d)/g, "$1,$2")         // 1.2-헥산다이올 → 1,2-
+         .replace(/([가-힣])\s*[.·]\s*(?=[가-힣\d])/g, "$1, ")  // 쉼표를 마침표로 잘못 읽은 경우
+         .replace(/\s{2,}/g, " ");
+    const fixes = [];
+    const fixOne = tok => {
+      const m2 = tok.match(/^(.*?)\s*[(（\[]([^()（）\[\]]*)[)）\]]\s*$/);
+      const base = m2 ? m2[1].trim() : tok;
+      if (findEntry(tok) || findEntry(base)) return tok;
+      const n = nearest(base.replace(/\s/g, ""));
+      if (n) { fixes.push([tok, n.e.ko]); return m2 ? `${n.e.ko}(${m2[2]})` : n.e.ko; }
+      return null;
+    };
+    const parts = splitTop(t).flatMap(tok => {
+      const one = fixOne(tok);
+      if (one) return [one];
+      // 쉼표를 못 읽어 두 성분이 공백으로 붙은 경우
+      const sp = tok.split(/\s+/).filter(Boolean);
+      if (sp.length > 1) {
+        const before = fixes.length; const got = sp.map(fixOne);
+        if (got.every(Boolean)) return got;
+        fixes.length = before;
+      }
+      return [tok];
+    });
+    return { text: parts.join(", "), fixes };
+  }
+
   // ---------- 화면 ----------
   const $ = (s, el = document) => el.querySelector(s);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -230,7 +312,11 @@
       const other = Object.entries(r.other || {}).map(([c, t]) => `${esc(c)} ${esc(t)}`).join(", ");
       out.push(`<details ${r.kr.length ? "open" : ""}><summary>식약처 사용제한 원료정보</summary>${rows("한국", r.kr) || `<div class="muted">국내 제한 없음</div>`}${r.eu.length ? `<details><summary>EU 기준 보기</summary>${rows("EU", r.eu)}</details>` : ""}${other ? `<div class="muted">그 밖의 나라: ${other}</div>` : ""}</details>`);
     }
-    if (!e) out.push(`<div class="muted">DB에 없는 이름입니다. 오타이거나 표기가 다를 수 있어요.${r.est ? " 역할은 이름으로 추정했습니다." : ""}</div>`);
+    if (!e) {
+      const n = nearest(r.raw);
+      out.push(`<div class="muted">DB에 없는 이름입니다. 오타이거나 표기가 다를 수 있어요.${r.est ? " 역할은 이름으로 추정했습니다." : ""}</div>`);
+      if (n) out.push(`<div>혹시 <b>${esc(n.e.ko)}</b>인가요? <button class="link" data-fix="${esc(r.raw)}" data-to="${esc(n.e.ko)}">이걸로 바꾸기</button></div>`);
+    }
     return out.join("");
   }
 
@@ -268,6 +354,10 @@
       const d = h.parentElement.querySelector(".detail"); d.hidden = !d.hidden;
     }));
     $("#onlyFlag").addEventListener("change", ev => $("#result").classList.toggle("only-flag", ev.target.checked));
+    $("#result").querySelectorAll("[data-fix]").forEach(b => b.addEventListener("click", () => {
+      const parts = splitTop($("#ingr").value).map(x => x === b.dataset.fix ? b.dataset.to : x);
+      $("#ingr").value = parts.join(", "); run();
+    }));
   }
 
   // ---------- 저장 ----------
@@ -449,5 +539,5 @@
     : `기본 데이터만 사용 중 (성분 ${ENTRIES.size}종). 식약처 데이터를 받으면 더 많은 성분을 알아봅니다.`;
 
   // 테스트용 노출
-  window.IA = { analyze, norm, splitTop };
+  window.IA = { analyze, norm, splitTop, cleanOcr, nearest, run: () => run() };
 })();
