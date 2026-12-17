@@ -14,6 +14,8 @@
 """
 import getpass
 import json
+import ssl
+import subprocess
 import os
 import sys
 import time
@@ -31,6 +33,36 @@ APIS = {
     "restricted": "https://apis.data.go.kr/1471000/CsmtcsUseRstrcInfoService/getCsmtcsUseRstrcInfoService",
 }
 ROWS = 100
+
+
+def ssl_context() -> ssl.SSLContext:
+    """macOS 의 python.org 파이썬은 시스템 키체인의 인증서를 쓰지 않습니다.
+    학교·회사 네트워크처럼 보안 장비가 자체 인증서를 쓰는 곳에서는 인증서 오류가 나므로,
+    macOS 키체인(시스템·로그인)에 있는 인증서를 함께 믿도록 합니다. 검증 자체는 끄지 않습니다."""
+    ctx = ssl.create_default_context()
+    if sys.platform == "darwin":
+        pem = ""
+        for args in (["security", "find-certificate", "-a", "-p"],
+                     ["security", "find-certificate", "-a", "-p", "/Library/Keychains/System.keychain"],
+                     ["security", "find-certificate", "-a", "-p", "/System/Library/Keychains/SystemRootCertificates.keychain"]):
+            try:
+                pem += subprocess.run(args, capture_output=True, text=True, timeout=30).stdout
+            except Exception:
+                pass
+        added = 0
+        for block in pem.split("-----END CERTIFICATE-----"):
+            if "-----BEGIN CERTIFICATE-----" not in block:
+                continue
+            try:
+                ctx.load_verify_locations(cadata=block.strip() + "\n-----END CERTIFICATE-----\n")
+                added += 1
+            except ssl.SSLError:
+                pass
+        print(f"(macOS 키체인 인증서 {added}개 사용)")
+    return ctx
+
+
+CTX = None
 
 
 def get_key() -> str:
@@ -54,11 +86,14 @@ def call(url: str, key: str, page: int) -> dict:
     req = urllib.request.Request(f"{url}?{q}", headers={"User-Agent": "ingredient-analyzer/0.1"})
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=30, context=CTX) as r:
                 body = r.read().decode("utf-8", errors="replace")
             break
         except (urllib.error.URLError, TimeoutError) as e:
             if attempt == 2:
+                if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                    sys.exit("인증서 확인에 실패했습니다. 학교·회사 네트워크의 보안 장비 때문일 수 있어요. "
+                             "다른 네트워크(예: 휴대폰 핫스팟)에서 다시 실행해 보세요.")
                 raise
             print(f"  재시도 ({e})")
             time.sleep(2)
@@ -112,7 +147,9 @@ def fetch_all(name: str, url: str, key: str) -> list:
 
 
 def main():
+    global CTX
     key = get_key()
+    CTX = ssl_context()
     data = {"fetchedAt": date.today().isoformat()}
     for name, url in APIS.items():
         data[name] = fetch_all(name, url, key)
