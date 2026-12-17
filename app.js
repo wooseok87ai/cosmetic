@@ -1,0 +1,334 @@
+/* 전성분 분석기 - 브라우저만으로 동작 (서버 없음) */
+(function () {
+  "use strict";
+  const C = window.CURATED;
+  const MFDS = window.MFDS || null; // tools/fetch_mfds.py 로 만든 data/mfds.js 가 있으면 사용
+  const CAT = C.CATEGORIES;
+  const STORE_KEY = "ia.products.v1";
+
+  // ---------- 이름 정규화 ----------
+  // 표기 차이(아이소/이소, 다이/디, 트라이/트리, 글라이/글리, 애씨드/애시드 등)와 공백·기호를 흡수
+  function norm(s) {
+    if (!s) return "";
+    let t = String(s).normalize("NFC").toLowerCase();
+    t = t.replace(/[\s\-‐–·・_.'’"`]/g, "");
+    t = t.replace(/아이소/g, "이소")
+         .replace(/다이/g, "디")
+         .replace(/트라이/g, "트리")
+         .replace(/글라이/g, "글리")
+         .replace(/에씨드|애시드|에시드/g, "애씨드")
+         .replace(/옥사이드/g, "옥사이드")
+         .replace(/세인$/g, "세인");
+    return t;
+  }
+
+  // ---------- 색인 만들기 ----------
+  const INDEX = new Map(); // norm -> entry
+  const ENTRIES = new Map(); // id -> entry
+  function entry(id) {
+    if (!ENTRIES.has(id)) ENTRIES.set(id, { id, ko: id, en: "", roles: [], notes: [], allergen: null, pregnancy: null, child: null, mfdsInfo: [], mfdsRestrict: [] });
+    return ENTRIES.get(id);
+  }
+  function addKey(name, e) {
+    const k = norm(name);
+    if (k && !INDEX.has(k)) INDEX.set(k, e);
+  }
+  function findEntry(name) { return INDEX.get(norm(name)) || null; }
+
+  for (const [ko, en, roles, note, aliases] of C.ROLES) {
+    const e = entry(ko);
+    e.en = en; e.roles = roles.slice(); if (note) e.notes.push(note);
+    addKey(ko, e); addKey(en, e); (aliases || []).forEach(a => addKey(a, e));
+  }
+  for (const [ko, en, aliases, note] of C.ALLERGENS_KR) {
+    const e = findEntry(ko) || findEntry(en) || entry(ko);
+    if (!e.en) e.en = en;
+    if (!e.roles.length) e.roles = ["fragrance"];
+    e.allergen = note || "착향제 알레르기 유발 성분(국내 표시 대상 25종)";
+    addKey(ko, e); addKey(en, e); (aliases || []).forEach(a => addKey(a, e));
+  }
+  for (const [names, level, why] of C.PREGNANCY) {
+    for (const n of names) { const e = findEntry(n) || entry(n); addKey(n, e); e.pregnancy = { level, why }; }
+  }
+  for (const [names, why] of C.CHILD) {
+    for (const n of names) { const e = findEntry(n) || entry(n); addKey(n, e); if (!e.roles.length && /색|호$/.test(n)) e.roles = ["color"]; e.child = why; }
+  }
+
+  // ---------- 식약처 데이터(선택) ----------
+  // API 응답의 항목 이름을 확정하지 못해, 이름처럼 보이는 필드를 모두 색인한다.
+  const NAME_KEY = /(NAME|_NM$|^NM|SYNONYM|SYN_|ALIAS|OTHER)/i;
+  const SKIP_KEY = /(COUNTRY|NATION|NATN|CNTRY)/i;
+  function nameValues(item) {
+    const out = [];
+    for (const [k, v] of Object.entries(item)) {
+      if (typeof v !== "string" || !v.trim() || !NAME_KEY.test(k) || SKIP_KEY.test(k)) continue;
+      v.split(/[,;\n]|\s\/\s/).map(x => x.trim()).filter(Boolean).forEach(x => out.push(x));
+    }
+    return out;
+  }
+  let mfdsCount = { info: 0, restrict: 0 };
+  if (MFDS) {
+    for (const item of MFDS.ingredients || []) {
+      const names = nameValues(item); if (!names.length) continue;
+      let e = null;
+      for (const n of names) { e = findEntry(n); if (e) break; }
+      if (!e) e = entry(names[0]);
+      e.mfdsInfo.push(item);
+      names.forEach(n => addKey(n, e));
+      mfdsCount.info++;
+    }
+    for (const item of MFDS.restricted || []) {
+      const names = nameValues(item); if (!names.length) continue;
+      let e = null;
+      for (const n of names) { e = findEntry(n); if (e) break; }
+      if (!e) e = entry(names[0]);
+      e.mfdsRestrict.push(item);
+      names.forEach(n => addKey(n, e));
+      mfdsCount.restrict++;
+    }
+  }
+
+  // ---------- 전성분 텍스트 나누기 ----------
+  function splitTop(text) {
+    const parts = []; let buf = ""; let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if ("([{（［".includes(ch)) depth++;
+      if (")]}）］".includes(ch)) depth = Math.max(0, depth - 1);
+      const isSep = depth === 0 && (",，;；\n•ㆍ".includes(ch) || (ch === "·" ));
+      // 1,2-헥산다이올 처럼 숫자 사이의 쉼표는 이름의 일부
+      const digitComma = (ch === "," || ch === "，") && /\d/.test(text[i - 1] || "") && /\d/.test(text[i + 1] || "");
+      if (isSep && !digitComma) { parts.push(buf); buf = ""; } else buf += ch;
+    }
+    parts.push(buf);
+    return parts.map(s => s.replace(/^\s*[\-*\d]+[.)]\s+/, "").trim().replace(/[.。]+$/, "").trim()).filter(Boolean);
+  }
+  function cleanInput(text) {
+    return text
+      .replace(/^\s*[\[【(]?\s*(전성분|성분|ingredients?)\s*[\]】)]?\s*[:：]?/i, "")
+      .replace(/[\[【(]?\s*(전성분|ingredients?)\s*[\]】)]?\s*[:：]/gi, ",")
+      .replace(/\r/g, "");
+  }
+
+  function guessRoles(name) {
+    const n = name.toLowerCase();
+    if (/추출물|extract|즙|juice|발효|ferment|여과물|filtrate/.test(n)) return ["extract"];
+    if (/향료|fragrance|parfum|아로마/.test(n)) return ["fragrance"];
+    if (/오일|oil|버터|butter|왁스|wax/.test(n)) return ["emollient"];
+    if (/^ci\s?\d|적색|황색|청색|녹색|흑색|자색|색소/.test(n)) return ["color"];
+    if (/파라벤|paraben/.test(n)) return ["preserv"];
+    if (/펩타이드|peptide/.test(n)) return ["active"];
+    if (/메티콘|실록세인|siloxane|methicone/.test(n)) return ["emollient"];
+    if (/글루코사이드|glucoside|설페이트|sulfate|베타인$|타우레이트|아이세티오네이트|글루타메이트/.test(n)) return ["surfactant"];
+    if (/피이지|peg-|폴리솔베이트|세테아레스|스테아레스/.test(n)) return ["emulsifier"];
+    if (/검$|gum|셀룰로오스|크로스폴리머|코폴리머/.test(n)) return ["thickener"];
+    if (/글라이콜|글리콜|glycol|다이올|diol/.test(n)) return ["humectant"];
+    if (/세라마이드|ceramide/.test(n)) return ["condition"];
+    if (/애씨드$|acid$/.test(n)) return ["ph"];
+    return null;
+  }
+
+  // 전성분 텍스트 → 분석 결과
+  function analyze(text) {
+    const tokens = splitTop(cleanInput(text));
+    const rows = [];
+    tokens.forEach((raw) => {
+      const m = raw.match(/^(.*?)\s*[(（\[]([^()（）\[\]]*)[)）\]]\s*$/);
+      const base = m ? m[1].trim() : raw;
+      const inner = m ? m[2].trim() : "";
+      let e = findEntry(raw) || findEntry(base) || (inner && !/[,，]/.test(inner) ? findEntry(inner) : null);
+      rows.push(makeRow(raw, e));
+      // 향료(리모넨, 리날룰) 처럼 괄호 안에 여러 성분이 있으면 따로 표시
+      if (inner && /[,，]/.test(inner)) {
+        splitTop(inner).forEach(sub => rows.push(makeRow(sub, findEntry(sub), raw)));
+      }
+    });
+    rows.forEach((r, i) => (r.pos = i + 1));
+    return { rows, total: rows.length };
+  }
+  function makeRow(raw, e, parent) {
+    const roles = e && e.roles.length ? e.roles : (guessRoles(raw) || ["unknown"]);
+    const est = !(e && e.roles.length) && roles[0] !== "unknown";
+    return {
+      raw, parent: parent || null, e, roles, est,
+      key: e ? "id:" + e.id : "n:" + norm(raw),
+      flags: {
+        allergen: e && e.allergen ? e.allergen : null,
+        pregnancy: e && e.pregnancy ? e.pregnancy : null,
+        child: e && e.child ? e.child : null,
+        restrict: e && e.mfdsRestrict.length ? e.mfdsRestrict : null,
+      },
+    };
+  }
+
+  // ---------- 화면 ----------
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function roleCounts(rows) {
+    const cnt = {};
+    rows.forEach(r => { const k = r.roles[0]; cnt[k] = (cnt[k] || 0) + 1; });
+    return Object.entries(cnt).sort((a, b) => b[1] - a[1]);
+  }
+  function distBar(rows) {
+    const total = rows.length || 1;
+    const segs = roleCounts(rows).map(([k, n]) =>
+      `<span class="seg" style="flex:${n};background:${CAT[k].color}" title="${esc(CAT[k].label)} ${n}개"></span>`).join("");
+    const legend = roleCounts(rows).map(([k, n]) =>
+      `<span class="lg"><i style="background:${CAT[k].color}"></i>${esc(CAT[k].label)} <b>${n}</b> <small>(${Math.round(n / total * 100)}%)</small></span>`).join("");
+    return `<div class="bar">${segs}</div><div class="legend">${legend}</div>`;
+  }
+  function flagBadges(r) {
+    const b = [];
+    if (r.flags.allergen) b.push(`<span class="badge b-allergen" title="${esc(r.flags.allergen)}">알레르기</span>`);
+    if (r.flags.pregnancy) b.push(`<span class="badge b-preg ${r.flags.pregnancy.level === "주의" ? "strong" : ""}" title="${esc(r.flags.pregnancy.why)}">임산부 ${esc(r.flags.pregnancy.level)}</span>`);
+    if (r.flags.child) b.push(`<span class="badge b-child" title="${esc(r.flags.child)}">영유아·어린이</span>`);
+    if (r.flags.restrict) b.push(`<span class="badge b-restrict" title="식약처 사용제한 원료 데이터에 있음">사용제한</span>`);
+    return b.join("");
+  }
+  function roleChips(r) {
+    return r.roles.map(k => `<span class="chip" style="border-color:${CAT[k].color}"><i style="background:${CAT[k].color}"></i>${esc(CAT[k].label)}${r.est ? " (추정)" : ""}</span>`).join("");
+  }
+  function kvTable(item) {
+    return `<table class="kv">${Object.entries(item).filter(([, v]) => v !== null && v !== "").map(([k, v]) =>
+      `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("")}</table>`;
+  }
+  function detail(r) {
+    const e = r.e; const out = [];
+    if (e && e.en) out.push(`<div><b>영문명</b> ${esc(e.en)}</div>`);
+    if (e && e.notes.length) out.push(`<div><b>메모</b> ${esc(e.notes.join(" / "))}</div>`);
+    if (r.flags.allergen) out.push(`<div class="d-allergen"><b>알레르기</b> ${esc(r.flags.allergen)}. 사용 후 씻어내는 제품 0.01%, 씻어내지 않는 제품 0.001% 초과 시 표시 대상</div>`);
+    if (r.flags.pregnancy) out.push(`<div class="d-preg"><b>임산부 ${esc(r.flags.pregnancy.level)}</b> ${esc(r.flags.pregnancy.why)} <small>(직접 정리한 참고 목록)</small></div>`);
+    if (r.flags.child) out.push(`<div class="d-child"><b>영유아·어린이</b> ${esc(r.flags.child)}</div>`);
+    if (e && e.mfdsInfo.length) out.push(`<details><summary>식약처 원료성분정보 (${e.mfdsInfo.length})</summary>${e.mfdsInfo.map(kvTable).join("")}</details>`);
+    if (e && e.mfdsRestrict.length) out.push(`<details open><summary>식약처 사용제한 원료정보 (${e.mfdsRestrict.length})</summary>${e.mfdsRestrict.map(kvTable).join("")}</details>`);
+    if (!e) out.push(`<div class="muted">DB에 없는 이름입니다. 오타이거나 표기가 다를 수 있어요.${r.est ? " 역할은 이름으로 추정했습니다." : ""}</div>`);
+    return out.join("");
+  }
+
+  function renderResult(res) {
+    const rows = res.rows;
+    const n = k => rows.filter(r => r.flags[k]).length;
+    const unknown = rows.filter(r => !r.e).length;
+    const cards = [
+      ["성분 수", rows.length, ""],
+      ["알레르기 유발 향료", n("allergen"), "c-allergen"],
+      ["임산부 참고", n("pregnancy"), "c-preg"],
+      ["영유아·어린이", n("child"), "c-child"],
+      ["식약처 사용제한", MFDS ? n("restrict") : "–", "c-restrict"],
+      ["DB 미확인", unknown, "c-unknown"],
+    ].map(([l, v, c]) => `<div class="card ${c}"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+
+    const list = rows.map((r, i) => `
+      <li class="row ${Object.values(r.flags).some(Boolean) ? "flagged" : ""} ${r.parent ? "sub" : ""}" data-i="${i}">
+        <div class="head">
+          <span class="pos">${r.parent ? "└" : r.pos}</span>
+          <span class="name">${esc(r.raw)}${r.e && r.e.ko !== r.raw && norm(r.e.ko) !== norm(r.raw) ? ` <small class="muted">→ ${esc(r.e.ko)}</small>` : ""}</span>
+          <span class="flags">${flagBadges(r)}</span>
+        </div>
+        <div class="roles">${roleChips(r)}</div>
+        <div class="detail" hidden>${detail(r)}</div>
+      </li>`).join("");
+
+    $("#result").innerHTML = `
+      <div class="cards">${cards}</div>
+      <h3>역할 분포</h3>${distBar(rows)}
+      <p class="hint">전성분은 함량이 많은 순서로 적지만, 1% 이하 성분은 순서가 자유롭습니다. 앞쪽 성분이 제품의 대부분을 차지해요.</p>
+      <div class="listbar"><h3>성분 목록</h3><label><input type="checkbox" id="onlyFlag"> 표시 있는 성분만</label></div>
+      <ol class="list">${list}</ol>`;
+    $("#result").querySelectorAll(".row .head").forEach(h => h.addEventListener("click", () => {
+      const d = h.parentElement.querySelector(".detail"); d.hidden = !d.hidden;
+    }));
+    $("#onlyFlag").addEventListener("change", ev => $("#result").classList.toggle("only-flag", ev.target.checked));
+  }
+
+  // ---------- 저장 ----------
+  function loadProducts() { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch { return []; } }
+  function saveProducts(p) { localStorage.setItem(STORE_KEY, JSON.stringify(p)); }
+
+  function renderSaved() {
+    const ps = loadProducts();
+    $("#saved").innerHTML = ps.length ? ps.map((p, i) => `
+      <li><label><input type="checkbox" class="cmp" value="${i}"> <b>${esc(p.name)}</b> <small class="muted">${analyze(p.text).total}개 성분</small></label>
+        <span class="acts"><button class="link" data-load="${i}">불러오기</button><button class="link danger" data-del="${i}">삭제</button></span></li>`).join("")
+      : `<li class="muted">저장된 제품이 없습니다. 분석 화면에서 제품 이름을 적고 저장해 보세요.</li>`;
+    $("#saved").querySelectorAll("[data-load]").forEach(b => b.onclick = () => {
+      const p = loadProducts()[+b.dataset.load]; $("#pname").value = p.name; $("#ingr").value = p.text; showTab("analyze"); run();
+    });
+    $("#saved").querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
+      const ps2 = loadProducts(); const p = ps2[+b.dataset.del];
+      if (confirm(`"${p.name}"을(를) 삭제할까요?`)) { ps2.splice(+b.dataset.del, 1); saveProducts(ps2); renderSaved(); }
+    });
+  }
+
+  // ---------- 비교 ----------
+  function compare() {
+    const ps = loadProducts();
+    const picked = [...document.querySelectorAll(".cmp:checked")].map(c => ps[+c.value]);
+    if (picked.length < 2) { $("#cmpResult").innerHTML = `<p class="muted">비교할 제품을 2개 이상 골라 주세요.</p>`; return; }
+    const res = picked.map(p => ({ p, a: analyze(p.text) }));
+    const all = new Map(); // key -> {row, pos[]}
+    res.forEach(({ a }, j) => a.rows.forEach(r => {
+      if (!all.has(r.key)) all.set(r.key, { r, pos: Array(res.length).fill(null) });
+      const x = all.get(r.key); if (x.pos[j] === null) x.pos[j] = r.pos;
+    }));
+    const items = [...all.values()];
+    const common = items.filter(x => x.pos.every(v => v !== null));
+    const score = x => x.pos.filter(v => v !== null).length * -1000 + Math.min(...x.pos.filter(v => v !== null));
+    items.sort((a, b) => score(a) - score(b));
+
+    const summary = `
+      <table class="cmp-sum"><tr><th></th>${res.map(({ p }) => `<th>${esc(p.name)}</th>`).join("")}</tr>
+      <tr><td>성분 수</td>${res.map(({ a }) => `<td>${a.total}</td>`).join("")}</tr>
+      <tr><td>이 제품에만 있는 성분</td>${res.map((_, j) => `<td>${items.filter(x => x.pos[j] !== null && x.pos.filter(v => v !== null).length === 1).length}</td>`).join("")}</tr>
+      <tr><td>알레르기 유발 향료</td>${res.map(({ a }) => `<td>${a.rows.filter(r => r.flags.allergen).length}</td>`).join("")}</tr>
+      <tr><td>임산부 참고</td>${res.map(({ a }) => `<td>${a.rows.filter(r => r.flags.pregnancy).length}</td>`).join("")}</tr>
+      <tr><td>영유아·어린이</td>${res.map(({ a }) => `<td>${a.rows.filter(r => r.flags.child).length}</td>`).join("")}</tr>
+      <tr><td>향료 포함</td>${res.map(({ a }) => `<td>${a.rows.some(r => r.roles.includes("fragrance") && !r.flags.allergen) ? "예" : "아니오"}</td>`).join("")}</tr>
+      </table>
+      <p>공통 성분 <b>${common.length}</b>개</p>
+      ${res.map(({ p, a }) => `<div class="cmp-dist"><b>${esc(p.name)}</b>${distBar(a.rows)}</div>`).join("")}`;
+
+    const table = `<table class="cmp-tbl"><tr><th>성분</th>${res.map(({ p }) => `<th>${esc(p.name)}</th>`).join("")}<th>표시</th></tr>
+      ${items.map(x => `<tr class="${x.pos.every(v => v !== null) ? "common" : ""}">
+        <td>${esc(x.r.e ? x.r.e.ko : x.r.raw)}<br><small class="muted">${esc(CAT[x.r.roles[0]].label)}</small></td>
+        ${x.pos.map(v => `<td class="p">${v === null ? "–" : v}</td>`).join("")}
+        <td>${flagBadges(x.r)}</td></tr>`).join("")}</table>
+      <p class="hint">숫자는 전성분에서의 순서입니다. 작을수록 함량이 많은 쪽이에요. 회색 줄이 공통 성분입니다.</p>`;
+    $("#cmpResult").innerHTML = summary + table;
+  }
+
+  // ---------- 동작 연결 ----------
+  function run() {
+    const t = $("#ingr").value.trim();
+    if (!t) { $("#result").innerHTML = ""; return; }
+    renderResult(analyze(t));
+  }
+  function showTab(name) {
+    document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
+    document.querySelectorAll(".pane").forEach(p => (p.hidden = p.id !== "pane-" + name));
+    if (name === "compare") renderSaved();
+  }
+  document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => showTab(b.dataset.tab)));
+  $("#btnAnalyze").addEventListener("click", run);
+  $("#btnSample").addEventListener("click", () => {
+    $("#pname").value = "예시 크림";
+    $("#ingr").value = "정제수, 글리세린, 부틸렌글라이콜, 카프릴릭/카프릭트라이글리세라이드, 세테아릴알코올, 나이아신아마이드, 스쿠알란, 다이메티콘, 글라이세릴스테아레이트, 1,2-헥산다이올, 판테놀, 병풀추출물, 카보머, 트로메타민, 레티놀, 아데노신, 토코페롤, 다이소듐이디티에이, 에틸헥실글리세린, 향료(리모넨, 리날룰), 시트로넬올";
+    run();
+  });
+  $("#btnSave").addEventListener("click", () => {
+    const name = $("#pname").value.trim(); const text = $("#ingr").value.trim();
+    if (!name || !text) { alert("제품 이름과 전성분을 모두 적어 주세요."); return; }
+    const ps = loadProducts(); const i = ps.findIndex(p => p.name === name);
+    if (i >= 0) ps[i] = { name, text, savedAt: Date.now() }; else ps.push({ name, text, savedAt: Date.now() });
+    saveProducts(ps); $("#saveMsg").textContent = `"${name}" 저장됨`; setTimeout(() => ($("#saveMsg").textContent = ""), 2000);
+  });
+  $("#btnCompare").addEventListener("click", compare);
+
+  $("#dbinfo").textContent = MFDS
+    ? `식약처 데이터 사용 중: 원료 ${mfdsCount.info.toLocaleString()}건, 사용제한 ${mfdsCount.restrict.toLocaleString()}건 (받은 날 ${MFDS.fetchedAt || "?"})`
+    : `기본 데이터만 사용 중 (성분 ${ENTRIES.size}종). 식약처 데이터를 받으면 더 많은 성분을 알아봅니다.`;
+
+  // 테스트용 노출
+  window.IA = { analyze, norm, splitTop };
+})();
