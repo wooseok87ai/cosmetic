@@ -47,8 +47,8 @@
     e.allergen = note || "착향제 알레르기 유발 성분(국내 표시 대상 25종)";
     addKey(ko, e); addKey(en, e); (aliases || []).forEach(a => addKey(a, e));
   }
-  for (const [names, level, why] of C.PREGNANCY) {
-    for (const n of names) { const e = findEntry(n) || entry(n); addKey(n, e); e.pregnancy = { level, why }; }
+  for (const [names, level, why, basis, sources] of C.PREGNANCY) {
+    for (const n of names) { const e = findEntry(n) || entry(n); addKey(n, e); e.pregnancy = { level, why, basis, sources: sources || [] }; }
   }
   for (const [names, why] of C.CHILD) {
     for (const n of names) { const e = findEntry(n) || entry(n); addKey(n, e); if (!e.roles.length && /색|호$/.test(n)) e.roles = ["color"]; e.child = why; }
@@ -196,7 +196,7 @@
   function flagBadges(r) {
     const b = [];
     if (r.flags.allergen) b.push(`<span class="badge b-allergen" title="${esc(r.flags.allergen)}">알레르기</span>`);
-    if (r.flags.pregnancy) b.push(`<span class="badge b-preg ${r.flags.pregnancy.level === "주의" ? "strong" : ""}" title="${esc(r.flags.pregnancy.why)}">임산부 ${esc(r.flags.pregnancy.level)}</span>`);
+    if (r.flags.pregnancy) b.push(`<span class="badge b-preg ${r.flags.pregnancy.level === "주의" ? "strong" : ""}" title="${esc(r.flags.pregnancy.basis)}">임산부 ${esc(r.flags.pregnancy.level)}</span>`);
     if (r.flags.child) b.push(`<span class="badge b-child" title="${esc(r.flags.child)}">영유아·어린이</span>`);
     if (r.flags.restrict) b.push(`<span class="badge b-restrict ${/금지/.test(r.flags.restrict) ? "strong" : ""}" title="식약처 사용제한 원료 (국내)">국내 ${esc(r.flags.restrict)}</span>`);
     return b.join("");
@@ -213,7 +213,12 @@
     if (e && e.en) out.push(`<div><b>영문명</b> ${esc(e.en)}</div>`);
     if (e && e.notes.length) out.push(`<div><b>메모</b> ${esc(e.notes.join(" / "))}</div>`);
     if (r.flags.allergen) out.push(`<div class="d-allergen"><b>알레르기</b> ${esc(r.flags.allergen)}. 사용 후 씻어내는 제품 0.01%, 씻어내지 않는 제품 0.001% 초과 시 표시 대상</div>`);
-    if (r.flags.pregnancy) out.push(`<div class="d-preg"><b>임산부 ${esc(r.flags.pregnancy.level)}</b> ${esc(r.flags.pregnancy.why)} <small>(직접 정리한 참고 목록)</small></div>`);
+    if (r.flags.pregnancy) {
+      const pg = r.flags.pregnancy;
+      out.push(`<div class="d-preg"><b>임산부 ${esc(pg.level)}</b> <small class="muted">${pg.level === "주의" ? "학회 권고" : "참고용"}</small> ${esc(pg.why)}
+        <div class="basis"><b>근거</b> ${esc(pg.basis)}</div>
+        <div class="basis"><b>출처</b> ${pg.sources.map(([t, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>`).join(", ")}</div></div>`);
+    }
     if (r.flags.child) out.push(`<div class="d-child"><b>영유아·어린이</b> ${esc(r.flags.child)}</div>`);
     if (e && e.mfds) {
       const m = e.mfds;
@@ -329,9 +334,19 @@
     el.innerHTML = ps.length ? ps.map((p, i) => `<li><label><input type="checkbox" class="${cls}" value="${i}"> <b>${esc(p.name)}</b></label></li>`).join("")
       : `<li class="muted">저장된 제품이 없습니다. 분석 화면에서 제품 이름을 적고 저장해 보세요.</li>`;
   }
-  const GROUP_OF = new Map();
-  for (const [g, names] of Object.entries(C.GROUPS)) for (const n of names) {
-    const e = findEntry(n); GROUP_OF.set(e ? "id:" + e.id : "n:" + norm(n), g);
+  // 행 하나가 속한 그룹들
+  const GROUP_KEYS = new Map(); // key -> [group]
+  for (const [g, def] of Object.entries(C.GROUPS)) {
+    const names = Array.isArray(def) ? def : (def.names || []);
+    for (const n of names) {
+      const e = findEntry(n); const k = e ? "id:" + e.id : "n:" + norm(n);
+      if (!GROUP_KEYS.has(k)) GROUP_KEYS.set(k, []); GROUP_KEYS.get(k).push(g);
+    }
+  }
+  function groupsOf(r) {
+    const gs = [...(GROUP_KEYS.get(r.key) || [])];
+    for (const [g, def] of Object.entries(C.GROUPS)) if (def.role && r.roles.includes(def.role)) gs.push(g);
+    return gs.filter(g => { const d = C.GROUPS[g]; return !(d.maxPos && r.pos > d.maxPos); });
   }
   function routine() {
     const ps = loadProducts();
@@ -342,27 +357,28 @@
     // 그룹별로 어느 제품의 몇 번째에 있는지
     const hits = {}; // g -> [{prod, row}]
     res.forEach(({ p, a }) => a.rows.forEach(r => {
-      const g = GROUP_OF.get(r.key); if (!g) return;
-      (hits[g] = hits[g] || []).push({ p, r, total: a.total });
+      for (const g of groupsOf(r)) (hits[g] = hits[g] || []).push({ p, r, total: a.total });
     }));
     const where = arr => arr.map(h => `${esc(h.p.name)}의 <b>${esc(h.r.e ? h.r.e.ko : h.r.raw)}</b> <small class="muted">(${h.r.pos}/${h.total}번째)</small>`).join(", ");
     const found = [];
     for (const c of C.COMBOS) {
       const A = hits[c.a] || [], B = hits[c.b] || [];
-      if (c.a === c.b) {
+      if (c.missing) {
+        if (A.length && !(hits[c.missing] || []).length) found.push({ c, detail: where(A) });
+      } else if (c.a === c.b) {
         const prods = new Set(A.map(h => h.p.name));
         if (prods.size >= 2) found.push({ c, detail: where(A) });
       } else if (A.length && B.length) {
         // 같은 제품 안에 둘 다 있는 경우는 제조사가 맞춰 만든 것이므로 다른 제품끼리일 때만
-        const cross = A.some(x => B.some(y => y.p.name !== x.p.name));
+        const cross = A.some(x => B.some(y => c.same || y.p.name !== x.p.name));
         if (cross) found.push({ c, detail: where(A) + " ↔ " + where(B) });
       }
     }
-    const order = { "주의": 0, "참고": 1, "괜찮음": 2 };
+    const order = { "주의": 0, "참고": 1, "괜찮음": 2, "좋음": 3 };
     found.sort((x, y) => order[x.c.level] - order[y.c.level]);
     const comboHtml = found.length ? found.map(({ c, detail }) => `
       <div class="combo lv-${esc(c.level)}">
-        <div><span class="badge lvl">${esc(c.level)}</span> <b>${esc(C.GROUP_LABEL[c.a])}${c.a === c.b ? " 겹침" : " + " + esc(C.GROUP_LABEL[c.b])}</b> <small class="ev">근거: ${esc(c.evidence)}</small></div>
+        <div><span class="badge lvl">${esc(c.level)}</span> <b>${esc(C.GROUP_LABEL[c.a])}${c.missing ? " + 자외선차단제 없음" : c.a === c.b ? " 겹침" : " + " + esc(C.GROUP_LABEL[c.b])}</b> <small class="ev">근거: ${esc(c.evidence)}</small></div>
         <div>${esc(c.text)}</div>
         <div class="muted small">${detail}</div>
       </div>`).join("") : `<p>정리해 둔 주의 조합은 없어요.</p>`;
@@ -393,8 +409,8 @@
       <li>여러 제품에 겹치는 성분 <b>${dup.length}</b>개 (그중 베이스 성분을 뺀 ${notable.length}개를 아래에 보여줘요)</li>
     </ul>`;
 
-    out.innerHTML = `<h3>주의할 조합</h3>${comboHtml}
-      <p class="hint">함께 쓸 때의 주의 조합은 공식 기준이 없어 직접 정리한 참고 정보예요. 성분이 목록 뒤쪽에 있으면 양이 적어 영향도 작을 수 있어요. 같은 제품 안에 함께 들어 있는 조합은 제조사가 맞춰 만든 것으로 보고 표시하지 않아요.</p>
+    out.innerHTML = `<h3>조합</h3>${comboHtml}
+      <p class="hint">함께 쓸 때의 주의 조합은 공식 기준이 없어 직접 정리한 참고 정보예요. 성분이 목록 뒤쪽에 있으면 양이 적어 영향도 작을 수 있어요. 주의할 조합은 서로 다른 제품끼리일 때만 표시해요. 같은 제품 안의 조합은 제조사가 맞춰 만든 것으로 봐요.</p>
       <h3>루틴 전체</h3>${sumHtml}
       <h3>겹치는 성분</h3>${dupHtml}`;
   }

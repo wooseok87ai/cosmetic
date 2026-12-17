@@ -69,3 +69,6 @@ footer { max-width: 860px; margin: 24px auto; padding: 0 16px 24px; font-size: 1
 .ev { color: #868e96; }
 .small { font-size: 12px; }
 .sum { padding-left: 18px; font-size: 14px; }
+.combo.lv-좋음 { border-left-color: #1c7ed6; } .combo.lv-좋음 .lvl { background: #1c7ed6; }
+.basis { font-size: 12px; margin-top: 2px; }
+.basis a { color: #1c7ed6; }
