@@ -56,3 +56,6 @@ button.link.danger { color: #e03131; }
 .cmp-dist { margin-top: 10px; font-size: 13px; }
 footer { max-width: 860px; margin: 24px auto; padding: 0 16px 24px; font-size: 12px; color: #868e96; }
 @media (max-width: 520px) { .cmp-tbl td.p { width: 44px; } .roles, .detail { margin-left: 0; } }
+.b-restrict.strong { background: #862e9c; }
+.rs { margin: 6px 0; }
+.rs pre { white-space: pre-wrap; font: inherit; font-size: 12px; margin: 2px 0 0; background: #fff; padding: 6px; border-radius: 4px; }

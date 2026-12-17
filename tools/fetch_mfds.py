@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""식약처 공공데이터 API 2종을 받아 data/mfds.js 로 저장합니다.
+"""식약처 공공데이터 API 2종을 받아 data/mfds_raw.json 에 저장하고, 줄인 data/mfds.js 를 만듭니다.
 
   - 화장품 원료성분정보   (data.go.kr 15111774)
   - 화장품 사용제한 원료정보 (data.go.kr 15111772)
@@ -26,7 +26,7 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "data" / "mfds.js"
+RAW = ROOT / "data" / "mfds_raw.json"
 
 APIS = {
     "ingredients": "https://apis.data.go.kr/1471000/CsmtcsIngdCpntInfoService01/getCsmtcsIngdCpntInfoService01",
@@ -153,16 +153,13 @@ def main():
     data = {"fetchedAt": date.today().isoformat()}
     for name, url in APIS.items():
         data[name] = fetch_all(name, url, key)
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(
-        "// tools/fetch_mfds.py 가 만든 파일 (식약처 공공데이터)\nwindow.MFDS = "
-        + json.dumps(data, ensure_ascii=False)
-        + ";\n",
-        encoding="utf-8",
-    )
-    print(f"저장: {OUT}  ({OUT.stat().st_size / 1e6:.1f} MB)")
+    RAW.parent.mkdir(parents=True, exist_ok=True)
+    RAW.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    print(f"원본 저장: {RAW}")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import build_db
+    build_db.write(build_db.build(data))
     print("이제 index.html 을 새로고침하면 식약처 데이터가 함께 쓰입니다.")
-
 
 if __name__ == "__main__":
     main()

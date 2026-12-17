@@ -26,7 +26,7 @@
   const INDEX = new Map(); // norm -> entry
   const ENTRIES = new Map(); // id -> entry
   function entry(id) {
-    if (!ENTRIES.has(id)) ENTRIES.set(id, { id, ko: id, en: "", roles: [], notes: [], allergen: null, pregnancy: null, child: null, mfdsInfo: [], mfdsRestrict: [] });
+    if (!ENTRIES.has(id)) ENTRIES.set(id, { id, ko: id, en: "", roles: [], notes: [], allergen: null, pregnancy: null, child: null, mfds: null, restrict: null });
     return ENTRIES.get(id);
   }
   function addKey(name, e) {
@@ -55,37 +55,36 @@
   }
 
   // ---------- 식약처 데이터(선택) ----------
-  // API 응답의 항목 이름을 확정하지 못해, 이름처럼 보이는 필드를 모두 색인한다.
-  const NAME_KEY = /(NAME|_NM$|^NM|SYNONYM|SYN_|ALIAS|OTHER)/i;
-  const SKIP_KEY = /(COUNTRY|NATION|NATN|CNTRY)/i;
-  function nameValues(item) {
-    const out = [];
-    for (const [k, v] of Object.entries(item)) {
-      if (typeof v !== "string" || !v.trim() || !NAME_KEY.test(k) || SKIP_KEY.test(k)) continue;
-      v.split(/[,;\n]|\s\/\s/).map(x => x.trim()).filter(Boolean).forEach(x => out.push(x));
-    }
-    return out;
-  }
+  // data/mfds.js (tools/fetch_mfds.py → tools/build_db.py) 형식:
+  //   ingr: [[표준명, 영문명, CAS, 기원및정의, 이명], ...]
+  //   restrict: { 표준명: { en, cas, syn, kr: [[구분, 고시원료명, 제한내용, 단서조항]], eu: [...], other: { 나라: 구분 } } }
+  const splitNames = v => (v || "").split(/[,;\n]/).map(x => x.trim()).filter(x => x.length > 1);
   let mfdsCount = { info: 0, restrict: 0 };
-  if (MFDS) {
-    for (const item of MFDS.ingredients || []) {
-      const names = nameValues(item); if (!names.length) continue;
-      let e = null;
-      for (const n of names) { e = findEntry(n); if (e) break; }
-      if (!e) e = entry(names[0]);
-      e.mfdsInfo.push(item);
-      names.forEach(n => addKey(n, e));
-      mfdsCount.info++;
-    }
-    for (const item of MFDS.restricted || []) {
-      const names = nameValues(item); if (!names.length) continue;
-      let e = null;
-      for (const n of names) { e = findEntry(n); if (e) break; }
-      if (!e) e = entry(names[0]);
-      e.mfdsRestrict.push(item);
-      names.forEach(n => addKey(n, e));
-      mfdsCount.restrict++;
-    }
+  if (MFDS && MFDS.ingr) {
+    const list = MFDS.ingr.map(([ko, en, cas, origin, syn]) => {
+      const e = findEntry(ko) || findEntry(splitNames(en)[0]) || entry(ko);
+      e.mfds = { ko, en, cas, origin, syn };
+      if (!e.en && en) e.en = splitNames(en)[0] || en;
+      return e;
+    });
+    mfdsCount.info = list.length;
+    // 표준명 → 영문명 → 이명 순서로 색인해서, 이명이 다른 성분의 표준명을 가로채지 않게 함
+    MFDS.ingr.forEach(([ko], i) => addKey(ko, list[i]));
+    MFDS.ingr.forEach(([, en], i) => splitNames(en).forEach(n => addKey(n, list[i])));
+    MFDS.ingr.forEach(([, , , , syn], i) => splitNames(syn).forEach(n => addKey(n, list[i])));
+    const rs = Object.entries(MFDS.restrict || {});
+    rs.forEach(([ko, r]) => {
+      const e = findEntry(ko) || findEntry(splitNames(r.en)[0]) || entry(ko);
+      e.restrict = r; if (!e.en && r.en) e.en = splitNames(r.en)[0] || r.en;
+      addKey(ko, e); splitNames(r.en).forEach(n => addKey(n, e));
+      // 국내 제한 내용에 영유아·어린이 언급이 있으면 표시
+      if (!e.child) {
+        const lines = r.kr.flatMap(row => (row[2] || "").split(/\n/)).filter(l => /영유아|어린이/.test(l));
+        if (lines.length) e.child = "식약처 고시: " + [...new Set(lines.map(l => l.replace(/^[∙·\-\s]+/, "")))].join(" / ");
+      }
+    });
+    rs.forEach(([ko, r]) => { const e = findEntry(ko); if (e) splitNames(r.syn).forEach(n => addKey(n, e)); });
+    mfdsCount.restrict = rs.length;
   }
 
   // ---------- 전성분 텍스트 나누기 ----------
@@ -112,7 +111,7 @@
 
   function guessRoles(name) {
     const n = name.toLowerCase();
-    if (/추출물|extract|즙|juice|발효|ferment|여과물|filtrate/.test(n)) return ["extract"];
+    if (/추출물|extract|즙|juice|발효|ferment|여과물|filtrate|(잎|꽃|열매|뿌리|줄기|껍질|씨)수$|water$/.test(n)) return ["extract"];
     if (/향료|fragrance|parfum|아로마/.test(n)) return ["fragrance"];
     if (/오일|oil|버터|butter|왁스|wax/.test(n)) return ["emollient"];
     if (/^ci\s?\d|적색|황색|청색|녹색|흑색|자색|색소/.test(n)) return ["color"];
@@ -146,6 +145,11 @@
     rows.forEach((r, i) => (r.pos = i + 1));
     return { rows, total: rows.length };
   }
+  function krType(r) {
+    const t = r.kr.map(x => x[0]).join("/");
+    const ban = /금지/.test(t), lim = /한도/.test(t);
+    return ban && lim ? "금지·한도" : ban ? "금지" : lim ? "한도" : t || "제한";
+  }
   function makeRow(raw, e, parent) {
     const roles = e && e.roles.length ? e.roles : (guessRoles(raw) || ["unknown"]);
     const est = !(e && e.roles.length) && roles[0] !== "unknown";
@@ -156,7 +160,7 @@
         allergen: e && e.allergen ? e.allergen : null,
         pregnancy: e && e.pregnancy ? e.pregnancy : null,
         child: e && e.child ? e.child : null,
-        restrict: e && e.mfdsRestrict.length ? e.mfdsRestrict : null,
+        restrict: e && e.restrict && e.restrict.kr.length ? krType(e.restrict) : null,
       },
     };
   }
@@ -183,7 +187,7 @@
     if (r.flags.allergen) b.push(`<span class="badge b-allergen" title="${esc(r.flags.allergen)}">알레르기</span>`);
     if (r.flags.pregnancy) b.push(`<span class="badge b-preg ${r.flags.pregnancy.level === "주의" ? "strong" : ""}" title="${esc(r.flags.pregnancy.why)}">임산부 ${esc(r.flags.pregnancy.level)}</span>`);
     if (r.flags.child) b.push(`<span class="badge b-child" title="${esc(r.flags.child)}">영유아·어린이</span>`);
-    if (r.flags.restrict) b.push(`<span class="badge b-restrict" title="식약처 사용제한 원료 데이터에 있음">사용제한</span>`);
+    if (r.flags.restrict) b.push(`<span class="badge b-restrict ${/금지/.test(r.flags.restrict) ? "strong" : ""}" title="식약처 사용제한 원료 (국내)">국내 ${esc(r.flags.restrict)}</span>`);
     return b.join("");
   }
   function roleChips(r) {
@@ -200,8 +204,16 @@
     if (r.flags.allergen) out.push(`<div class="d-allergen"><b>알레르기</b> ${esc(r.flags.allergen)}. 사용 후 씻어내는 제품 0.01%, 씻어내지 않는 제품 0.001% 초과 시 표시 대상</div>`);
     if (r.flags.pregnancy) out.push(`<div class="d-preg"><b>임산부 ${esc(r.flags.pregnancy.level)}</b> ${esc(r.flags.pregnancy.why)} <small>(직접 정리한 참고 목록)</small></div>`);
     if (r.flags.child) out.push(`<div class="d-child"><b>영유아·어린이</b> ${esc(r.flags.child)}</div>`);
-    if (e && e.mfdsInfo.length) out.push(`<details><summary>식약처 원료성분정보 (${e.mfdsInfo.length})</summary>${e.mfdsInfo.map(kvTable).join("")}</details>`);
-    if (e && e.mfdsRestrict.length) out.push(`<details open><summary>식약처 사용제한 원료정보 (${e.mfdsRestrict.length})</summary>${e.mfdsRestrict.map(kvTable).join("")}</details>`);
+    if (e && e.mfds) {
+      const m = e.mfds;
+      out.push(`<details><summary>식약처 원료성분정보</summary>${kvTable({ "표준명": m.ko, "영문명": m.en, "CAS": m.cas, "이명": m.syn, "기원 및 정의": m.origin })}</details>`);
+    }
+    if (e && e.restrict) {
+      const r = e.restrict;
+      const rows = (label, arr) => arr.map(x => `<div class="rs"><b>${label} · ${esc(x[0])}</b>${x[1] ? ` <small class="muted">${esc(x[1])}</small>` : ""}${x[2] ? `<pre>${esc(x[2])}</pre>` : ""}${x[3] ? `<pre>${esc(x[3])}</pre>` : ""}</div>`).join("");
+      const other = Object.entries(r.other || {}).map(([c, t]) => `${esc(c)} ${esc(t)}`).join(", ");
+      out.push(`<details ${r.kr.length ? "open" : ""}><summary>식약처 사용제한 원료정보</summary>${rows("한국", r.kr) || `<div class="muted">국내 제한 없음</div>`}${r.eu.length ? `<details><summary>EU 기준 보기</summary>${rows("EU", r.eu)}</details>` : ""}${other ? `<div class="muted">그 밖의 나라: ${other}</div>` : ""}</details>`);
+    }
     if (!e) out.push(`<div class="muted">DB에 없는 이름입니다. 오타이거나 표기가 다를 수 있어요.${r.est ? " 역할은 이름으로 추정했습니다." : ""}</div>`);
     return out.join("");
   }
@@ -215,7 +227,7 @@
       ["알레르기 유발 향료", n("allergen"), "c-allergen"],
       ["임산부 참고", n("pregnancy"), "c-preg"],
       ["영유아·어린이", n("child"), "c-child"],
-      ["식약처 사용제한", MFDS ? n("restrict") : "–", "c-restrict"],
+      ["국내 사용제한", MFDS ? n("restrict") : "–", "c-restrict"],
       ["DB 미확인", unknown, "c-unknown"],
     ].map(([l, v, c]) => `<div class="card ${c}"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
 
@@ -284,6 +296,7 @@
       <tr><td>알레르기 유발 향료</td>${res.map(({ a }) => `<td>${a.rows.filter(r => r.flags.allergen).length}</td>`).join("")}</tr>
       <tr><td>임산부 참고</td>${res.map(({ a }) => `<td>${a.rows.filter(r => r.flags.pregnancy).length}</td>`).join("")}</tr>
       <tr><td>영유아·어린이</td>${res.map(({ a }) => `<td>${a.rows.filter(r => r.flags.child).length}</td>`).join("")}</tr>
+      <tr><td>국내 사용제한</td>${res.map(({ a }) => `<td>${a.rows.filter(r => r.flags.restrict).length}</td>`).join("")}</tr>
       <tr><td>향료 포함</td>${res.map(({ a }) => `<td>${a.rows.some(r => r.roles.includes("fragrance") && !r.flags.allergen) ? "예" : "아니오"}</td>`).join("")}</tr>
       </table>
       <p>공통 성분 <b>${common.length}</b>개</p>
@@ -326,7 +339,7 @@
   $("#btnCompare").addEventListener("click", compare);
 
   $("#dbinfo").textContent = MFDS
-    ? `식약처 데이터 사용 중: 원료 ${mfdsCount.info.toLocaleString()}건, 사용제한 ${mfdsCount.restrict.toLocaleString()}건 (받은 날 ${MFDS.fetchedAt || "?"})`
+    ? `식약처 데이터 사용 중: 원료 ${mfdsCount.info.toLocaleString()}건, 사용제한 원료 ${mfdsCount.restrict.toLocaleString()}종 (받은 날 ${MFDS.fetchedAt || "?"})`
     : `기본 데이터만 사용 중 (성분 ${ENTRIES.size}종). 식약처 데이터를 받으면 더 많은 성분을 알아봅니다.`;
 
   // 테스트용 노출

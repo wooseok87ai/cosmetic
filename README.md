@@ -16,7 +16,7 @@
 python3 tools/fetch_mfds.py
 ```
 
-실행하면 공공데이터포털 인증키(Decoding)를 물어봅니다. 붙여넣어도 화면에 보이지 않고, 키는 어디에도 저장되지 않습니다. 끝나면 `data/mfds.js` 가 생기고, `index.html` 을 새로고침하면 반영됩니다. 키를 매번 넣기 귀찮으면 저장소 폴더에 `.env` 파일을 만들어 `MFDS_API_KEY=키` 한 줄을 적어 두세요 (`.gitignore` 에 있어 GitHub 에 올라가지 않습니다).
+실행하면 공공데이터포털 인증키(Decoding)를 물어봅니다. 붙여넣어도 화면에 보이지 않고, 키는 어디에도 저장되지 않습니다. 끝나면 원본이 `data/mfds_raw.json` 에, 분석기용으로 줄인 파일이 `data/mfds.js` 에 저장되고, `index.html` 을 새로고침하면 반영됩니다. 웹 주소(GitHub Pages)에도 반영하려면 `data/mfds.js` 를 GitHub 에 올리세요. 원본만 있을 때는 `python3 tools/build_db.py` 로 다시 줄일 수 있습니다. 키를 매번 넣기 귀찮으면 저장소 폴더에 `.env` 파일을 만들어 `MFDS_API_KEY=키` 한 줄을 적어 두세요 (`.gitignore` 에 있어 GitHub 에 올라가지 않습니다).
 
 ## 데이터 출처와 한계
 
