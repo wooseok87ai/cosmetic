@@ -116,6 +116,7 @@ def main():
     data = {"fetchedAt": date.today().isoformat()}
     for name, url in APIS.items():
         data[name] = fetch_all(name, url, key)
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(
         "// tools/fetch_mfds.py 가 만든 파일 (식약처 공공데이터)\nwindow.MFDS = "
         + json.dumps(data, ensure_ascii=False)
